@@ -15,3 +15,14 @@ Thumbs.db
 .idea/
 .vscode/
 *.tsbuildinfo
+
+# Nunca versionar secretos ni estado de infraestructura del tercer parcial.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.pem
+*.key
+id_rsa
+id_ed25519

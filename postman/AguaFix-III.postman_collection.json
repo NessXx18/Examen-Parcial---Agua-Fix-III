@@ -1,0 +1,285 @@
+{
+  "info": {
+    "name": "AguaFix III - API y JWT",
+    "description": "API del tercer parcial. Completar testPassword y ejecutar registro/login antes de crear reportes. En produccion cambiar baseUrl al dominio. No contiene credenciales reales.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "testEmail",
+      "value": "ciudadano@example.com"
+    },
+    {
+      "key": "testPassword",
+      "value": ""
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "adminAccessToken",
+      "value": ""
+    },
+    {
+      "key": "aliasEmail",
+      "value": "alias@example.invalid"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Estado y version",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/"
+      }
+    },
+    {
+      "name": "2. Registro AguaFix III (establece testPassword)",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/register",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Ciudadano de prueba\",\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "3. Login AguaFix III",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/auth/login",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Login correcto', () => pm.response.to.have.status(201));",
+              "if (pm.response.code === 201) { pm.collectionVariables.set('accessToken', pm.response.json().accessToken); }"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Consultar sesion JWT",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/auth/me",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{accessToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "5. Crear reporte CON foto (201)",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/reports",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "address",
+              "value": "Calle Hidalgo 123, Centro",
+              "type": "text"
+            },
+            {
+              "key": "description",
+              "value": "Fuga de agua en la banqueta",
+              "type": "text"
+            },
+            {
+              "key": "severity",
+              "value": "high",
+              "type": "text"
+            },
+            {
+              "key": "reporterPhone",
+              "value": "4771234567",
+              "type": "text"
+            },
+            {
+              "key": "photo",
+              "type": "file",
+              "src": []
+            }
+          ]
+        },
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{accessToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Reporte creado', () => pm.response.to.have.status(201));",
+              "pm.test('Incluye ambas fotos', () => { const r = pm.response.json(); pm.expect(r.photoUrl).to.match(/^https:\\/\\/.*\\/reports\\//); pm.expect(r.repairPhotoUrl).to.eql(null); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Listar reportes (200)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/reports"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Lista de reportes', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.be.an('array'); });",
+              "pm.test('Cada reporte incluye campos de foto', () => pm.response.json().forEach(r => { pm.expect(r).to.have.property('photoUrl'); pm.expect(r).to.have.property('repairPhotoUrl'); }));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Crear SIN foto (400)",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/reports",
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "address",
+              "value": "Calle Hidalgo 123",
+              "type": "text"
+            },
+            {
+              "key": "description",
+              "value": "Fuga sin adjunto",
+              "type": "text"
+            },
+            {
+              "key": "severity",
+              "value": "low",
+              "type": "text"
+            },
+            {
+              "key": "reporterPhone",
+              "value": "4771234567",
+              "type": "text"
+            }
+          ]
+        },
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{accessToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Foto obligatoria', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Crear usuario por entidad (correo diferente)",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/users",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Ciudadano de prueba\",\n  \"email\": \"{{aliasEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "9. Listar usuarios (requiere adminAccessToken autorizado)",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/users",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminAccessToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

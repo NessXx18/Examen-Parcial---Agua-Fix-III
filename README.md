@@ -1,67 +1,96 @@
-# AguaFix II API
+# AguaFix III API
 
-API NestJS para recibir reportes de fugas con foto, guardar la imagen en Amazon S3 y avisar a la cuadrilla por correo HTML. Continúa el repositorio del primer parcial.
+Parte de Ness para el tercer parcial, a partir del historial de AguaFix II.
+NestJS + PostgreSQL + TypeORM con `synchronize: false`, migraciones, fotos en
+S3 y notificación por correo con nodemailer.
 
-**Guía completa de configuración, publicación y video:** [ENTREGA.md](ENTREGA.md).
+Repositorio configurado: https://github.com/NessXx18/Examen-Parcial---Agua-Fix-III.git
+El trabajo se entrega en local; configurar `origin` no implica publicar en GitHub.
 
-## Inicio
+## Documentación del equipo
 
-1. Copia `.env.example` como `.env` y completa PostgreSQL, SMTP, AWS y tu usuario de Docker Hub.
-2. Instala dependencias: `npm ci` (Node.js 22).
-3. Ejecuta la migración: `npm run migration:run`.
-4. Inicia en desarrollo: `npm run start:dev`.
+- [Contrato para Miguel y Jorge](docs/CONTRATO_API.md).
+- [Pendientes de Santiago, Roa, Miguel y Jorge: cinco commits por persona](docs/PENDIENTES_EQUIPO.md).
+- [Configuración, verificación y alcance de entrega](ENTREGA.md).
+- [Resultados de verificación local](docs/VERIFICACION.md).
 
-`synchronize` permanece desactivado; la estructura se administra mediante migraciones.
+## Arranque local
 
-## Seguridad
+Requiere Node.js 22 y PostgreSQL. No se incluyeron secretos del proyecto anterior.
 
-- `.env` y cualquier variante local se excluyen de Git; usa únicamente `.env.example` como plantilla.
-- La API aplica encabezados de seguridad con Helmet y un límite global de 60 solicitudes por minuto por IP.
-- `POST /auth/login` está limitado a 5 intentos por minuto por IP.
-- CORS permanece desactivado salvo que se defina `CORS_ORIGIN` (admite varios orígenes separados por comas).
+```powershell
+npm ci
+Copy-Item .env.example .env
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+```
+
+Completar `.env` con los valores locales de PostgreSQL, AWS y SMTP. Guardar la
+clave recién generada en `JWT_SECRET`; nunca subirla a Git ni colocarla en el front.
+Configurar `CORS_ORIGIN` con el origen exacto del front; por ejemplo,
+`http://localhost:5173` durante desarrollo. Para producción usar el origen real.
+
+```powershell
+npm run migration:run
+npm run start:dev
+```
 
 ## Endpoints
 
-- `POST /auth/register`: `{ "name", "email", "password", "isNotificationEnabled?" }`
-- `POST /auth/login`: `{ "email", "password" }`
-- `POST /reports`: `multipart/form-data` con `address`, `description`, `severity` (`low|medium|high`), `reporterPhone` y archivo obligatorio `photo` (JPEG, PNG o WebP, hasta 5 MB).
-- `GET /reports`: incluye `photoUrl` y `repairPhotoUrl`.
+| Método | Ruta | Acceso |
+| --- | --- | --- |
+| GET | `/` | Público: servicio, estado y versión |
+| POST | `/auth/register` | Público: registro |
+| POST | `/auth/login` | Público: usuario, `accessToken`, `tokenType`, `expiresIn` |
+| GET | `/auth/me` | Bearer JWT |
+| POST | `/users` | Público: alias del registro |
+| GET | `/users` | Bearer JWT y cuenta administrativa |
+| POST | `/reports` | Bearer JWT y foto obligatoria en `photo` |
+| GET | `/reports` | Público: reportes con URLs de imagen |
 
-Al crear un reporte se sube la foto a `reports/` en S3, se guarda su URL en PostgreSQL y después se envía el correo HTML con una etiqueta `<img>` a `MAINTENANCE_EMAIL`. Si falta la foto se responde 400; si supera 5 MB, 413; si S3 falla, 502.
+El login conserva los campos del usuario de AguaFix II y agrega el token. La
+creación de reportes requiere ahora `Authorization: Bearer <accessToken>`.
+Credenciales incorrectas responden 401. El registro sigue respondiendo 201;
+los correos repetidos responden 409. Ninguna respuesta incluye contraseñas o hashes.
 
-## Migraciones y compatibilidad
+La sesión dura 900 segundos por defecto, configurable con
+`JWT_EXPIRES_IN_SECONDS`. `ADMIN_USER_IDS` está vacío por defecto. Para autorizar
+el listado administrativo, registrar primero una cuenta controlada por el equipo,
+verificar su ID real y agregarlo a esa variable del servidor. Reiniciar la API
+al cambiar variables. El registro público no acepta roles ni IDs elegidos.
 
-La migración inicial se conserva. `1792800000000-AddReportPhotos.ts` agrega ambas columnas sin borrar datos. Las fotos de reportes anteriores y `repairPhotoUrl` pueden ser `null`. Los nuevos reportes siempre reciben `photoUrl`. No se ha solicitado un endpoint de reparación.
-
-El DataSource descubre migraciones TypeScript en desarrollo y JavaScript compiladas en producción. `npm run migration:run:prod` usa `dist/database/data-source.js`.
-
-## Docker y publicación
-
-El Dockerfile usa dos etapas con `node:22-alpine`, instala solo dependencias de producción en la imagen final y ejecuta `node dist/main` como usuario `node`. Solo copia los archivos necesarios; `.env` y `compose.yaml` se excluyen también mediante `.dockerignore`.
-
-El workflow publica `DOCKER_USER/aguafix-api:latest` en cada push a `main`, después de pasar las pruebas. Configura los Secrets `DOCKER_USER` y `DOCKER_PASSWORD` en GitHub. No requiere credenciales AWS ni SMTP para construir.
-
-Con `.env` completo y la imagen publicada:
-
-```powershell
-docker compose pull
-docker compose up -d
-docker compose logs --tail 100 api
-```
-
-Compose usa la imagen publicada, levanta PostgreSQL 16 con almacenamiento persistente, espera su healthcheck y aplica las migraciones antes de iniciar la API.
-
-## Verificación
+## Pruebas
 
 ```powershell
 npm test
 npm run test:postgres
 ```
 
-`npm test` compila y ejecuta pruebas HTTP de multipart, foto obligatoria, formatos, tamaño, DTO, fallo de S3, plantilla de correo y registro/login. Usa servicios externos simulados, sin credenciales reales.
+`npm test` compila y verifica HTTP, JWT, permisos, validaciones, configuración,
+CORS, límite de login, multipart, S3 y correo con servicios externos simulados.
+También arranca los módulos reales de Nest con una conexión de datos sustituida.
+No requiere `.env` ni credenciales reales.
 
-`npm run test:postgres` requiere Docker activo: crea un PostgreSQL temporal con contraseña aleatoria, comprueba las migraciones y la persistencia de las URLs, conserva registros anteriores, verifica la reversión y elimina su contenedor al terminar. No se conecta a tu base existente.
+`npm run test:postgres` requiere Docker activo. Crea un PostgreSQL 16 temporal,
+con puerto local y contraseña aleatoria; verifica migraciones, conservación de
+datos, URLs, usuarios, hashes y registros concurrentes; elimina el contenedor al
+terminar. No se conecta a la base del proyecto.
 
-Para el video usa **Bruno** siguiendo `GUIA_VIDEO.md`: crea el POST a `/reports`, selecciona **Body → Multipart Form** y adjunta la imagen en `photo` mediante el icono de carga de la columna **Value**. También puedes importar `postman/AguaFix-II.postman_collection.json` en Bruno desde **+ → Import Collection**, con formato **Postman Collection**. Para registro/login establece las variables `testEmail` y `testPassword` (mínimo 6 caracteres).
+## Docker y siguiente integración
 
-La caché `.npm-cache` heredada del repositorio original deja de estar versionada. `.env` nunca debe agregarse a Git ni a la imagen.
+Se conserva el Dockerfile de dos etapas con `node:22-alpine`, ejecución como
+usuario `node` y comando `node dist/main`. Compose conserva PostgreSQL y aplica
+las migraciones antes de iniciar la API. La imagen heredada en Docker Hub aún
+no incluye estos cambios hasta que el equipo publique esta versión.
+
+El workflow heredado publica la imagen con tag `latest` al hacer push a `main`.
+Roa debe agregar el despliegue SSH. Santiago implementará Terraform; Miguel y
+Jorge implementarán el front en otro repositorio. Ver sus tareas en el enlace
+anterior. La exposición por puerto 80, No-IP y la infraestructura AWS no forman
+parte del trabajo local de Ness.
+
+Para pruebas manuales importar
+`postman/AguaFix-III.postman_collection.json`. Completar `testPassword`, ejecutar
+registro y login, y seleccionar una foto local antes de crear el reporte.
+Postman guarda el JWT del login en `accessToken`; en otros clientes importadores,
+si el script no se conserva, copiarlo a esa variable manualmente. Para el listado
+administrativo usar `adminAccessToken` de una cuenta autorizada.

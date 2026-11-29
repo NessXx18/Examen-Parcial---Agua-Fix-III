@@ -63,13 +63,37 @@ async function main() {
     rows = await repository.findAll();
     assert.equal(rows.length, 2);
     assert.ok(rows.some(row => row.photoUrl === url && row.repairPhotoUrl === null));
+
+    const { User } = require('../dist/users/entities/user.entity');
+    const { UsersRepository } = require('../dist/users/repositories/users.repository');
+    const { UsersService } = require('../dist/users/users.service');
+    const userRepository = new UsersRepository(source.getRepository(User));
+    const userService = new UsersService(userRepository);
+    const newPassword = randomUUID();
+    const account = await userService.create({ name: 'Usuario III', email: 'NEW@example.invalid', password: newPassword });
+    assert.equal(account.email, 'new@example.invalid');
+    assert.equal(Object.hasOwn(account, 'password'), false);
+    const persisted = await userRepository.findById(account.id);
+    assert.notEqual(persisted.password, newPassword);
+    assert.equal(await require('bcryptjs').compare(newPassword, persisted.password), true);
+    assert.equal(persisted.isNotificationEnabled, true);
+    const list = await userRepository.findAll();
+    assert.equal(list.length, 2);
+    assert.ok(list.every(user => !Object.hasOwn(user, 'password')), 'el SELECT administrativo excluye hashes');
+    const concurrent = await Promise.allSettled([0, 1].map(() => userService.create({
+      name: 'Registro concurrente', email: 'concurrent@example.invalid', password: randomUUID(),
+    })));
+    assert.equal(concurrent.filter(result => result.status === 'fulfilled').length, 1);
+    const conflict = concurrent.find(result => result.status === 'rejected');
+    assert.equal(conflict.reason.getStatus(), 409);
+
     assert.equal((await source.runMigrations()).length, 0, 'Volver a ejecutar no debe repetir migraciones');
     await source.undoLastMigration();
     rows = await source.query('SELECT * FROM "WATER_REPORT"');
     assert.equal(rows.length, 2);
     assert.equal(Object.hasOwn(rows[0], 'photoUrl'), false);
-    assert.equal((await source.query('SELECT * FROM "SYSTEM_USER"')).length, 1);
-    console.log('OK: migración inicial, datos anteriores, nueva migración, persistencia de URLs, reejecución y reversión en PostgreSQL 16.');
+    assert.equal((await source.query('SELECT * FROM "SYSTEM_USER"')).length, 3);
+    console.log('OK: PostgreSQL 16, migraciones, datos anteriores, URLs, usuarios con hash, SELECT sin hashes, registro concurrente 409 y reversión sin pérdida de datos.');
   } finally {
     if (source?.isInitialized) await source.destroy();
     if (created) docker('rm', '--force', name);
