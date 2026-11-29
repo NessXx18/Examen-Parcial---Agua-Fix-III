@@ -16,8 +16,20 @@ export class UsersRepository {
     return this.repository.findOne({ where: { id } });
   }
 
+  findAll(): Promise<Omit<User, 'password'>[]> {
+    return this.repository.find({
+      select: { id: true, name: true, email: true, isNotificationEnabled: true },
+      order: { id: 'ASC' },
+    });
+  }
+
   async create(dto: CreateUserDto, hashedPassword: string): Promise<User> {
-    const user = this.repository.create({ ...dto, email: dto.email.toLowerCase(), password: hashedPassword });
+    const user = this.repository.create({
+      name: dto.name,
+      email: dto.email.toLowerCase(),
+      password: hashedPassword,
+      isNotificationEnabled: dto.isNotificationEnabled ?? true,
+    });
     return this.repository.save(user);
   }
 }

@@ -16,6 +16,9 @@ require.cache[require.resolve('../dist/auth/auth.config')] = {
     issuer: 'aguafix-api', audience: 'aguafix-front',
   } },
 };
+require.cache[require.resolve('../dist/users/admin.config')] = {
+  exports: { adminConfig: { userIds: [1] } },
+};
 
 const { Test } = require('@nestjs/testing');
 const { ValidationPipe } = require('@nestjs/common');
@@ -31,6 +34,8 @@ const { UsersRepository } = require('../dist/users/repositories/users.repository
 const { generateReportTemplate } = require('../dist/reports/templates/report.template');
 const { TokensModule } = require('../dist/auth/tokens.module');
 const { JwtService } = require('@nestjs/jwt');
+const { UsersController } = require('../dist/users/users.controller');
+const { AdminGuard } = require('../dist/users/admin.guard');
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1kAAAAASUVORK5CYII=', 'base64');
 const dto = { address: 'Hidalgo 123', description: 'Fuga en banqueta', severity: 'high', reporterPhone: '4771234567' };
@@ -41,8 +46,8 @@ let s3Failure = false;
 before(async () => {
   const module = await Test.createTestingModule({
     imports: [TokensModule],
-    controllers: [ReportsController, AuthController],
-    providers: [ReportsService, StorageService, AuthService, UsersService,
+    controllers: [ReportsController, AuthController, UsersController],
+    providers: [ReportsService, StorageService, AuthService, UsersService, AdminGuard,
       { provide: ReportsRepository, useValue: {
         async create(data, photoUrl) {
           events.push('database');
@@ -58,8 +63,10 @@ before(async () => {
       { provide: UsersRepository, useValue: {
         async findByEmail(email) { return users.find(user => user.email === email) || null; },
         async findById(id) { return users.find(user => user.id === id) || null; },
+        async findAll() { return users; },
         async create(data, password) {
-          const user = { ...data, email: data.email.toLowerCase(), password, id: users.length + 1 };
+          const user = { ...data, isNotificationEnabled: data.isNotificationEnabled ?? true,
+            email: data.email.toLowerCase(), password, id: users.length + 1 };
           users.push(user);
           return user;
         },
@@ -242,4 +249,72 @@ test('POST /reports sin sesion o con JWT invalido responde 401 antes de generar 
 test('una cuenta inexistente no puede recuperar perfil con un token anterior', async () => {
   const response = await fetchWithSession(`${baseUrl}/auth/me`);
   assert.equal(response.status, 401);
+});
+
+test('POST /users conserva el registro, normaliza correo y responde 409 por duplicados', async () => {
+  const account = { name: '  Ana  ', email: 'ANA@example.invalid', password: randomBytes(24).toString('hex') };
+  let response = await fetch(`${baseUrl}/users`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(account),
+  });
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  assert.deepEqual(Object.keys(result).sort(), ['email', 'id', 'isNotificationEnabled', 'name']);
+  assert.equal(result.name, 'Ana');
+  assert.equal(result.email, 'ana@example.invalid');
+  assert.equal(result.isNotificationEnabled, true);
+  response = await fetch(`${baseUrl}/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(account),
+  });
+  assert.equal(response.status, 409);
+  assert.equal(users.length, 1);
+});
+
+test('GET /users requiere JWT y permiso de administrador y nunca devuelve hashes', async () => {
+  users.push({ id: 1, name: 'Admin', email: 'admin@example.invalid',
+    password: randomBytes(32).toString('hex'), isNotificationEnabled: true });
+  let response = await fetch(`${baseUrl}/users`);
+  assert.equal(response.status, 401);
+  response = await fetchWithSession(`${baseUrl}/users`);
+  assert.equal(response.status, 403);
+  response = await fetch(`${baseUrl}/users`, {
+    headers: { Authorization: `Bearer ${jwt.sign({ sub: '1' })}` },
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result, [{ id: 1, name: 'Admin', email: 'admin@example.invalid', isNotificationEnabled: true }]);
+  assert.ok(!JSON.stringify(result).includes(users[0].password));
+});
+
+test('el registro no permite elegir ID ni asignarse privilegios administrativos', async () => {
+  users.push({ id: 1, name: 'Admin existente', email: 'owner@example.invalid', isNotificationEnabled: true });
+  const password = randomBytes(24).toString('hex');
+  let response = await fetch(`${baseUrl}/users`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 1, role: 'admin', isAdmin: true, name: 'Ciudadano', email: 'new@example.invalid', password }),
+  });
+  assert.equal(response.status, 201);
+  const citizen = await response.json();
+  assert.equal(citizen.id, 2);
+  assert.equal(citizen.role, undefined);
+  assert.equal(citizen.isAdmin, undefined);
+  response = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: citizen.email, password }),
+  });
+  const session = await response.json();
+  response = await fetch(`${baseUrl}/users`, { headers: { Authorization: `Bearer ${session.accessToken}` } });
+  assert.equal(response.status, 403);
+});
+
+test('usuarios invalidos y contraseñas mayores a 72 bytes se rechazan antes de persistir', async () => {
+  const account = { name: 'Ciudadano', email: 'test@example.invalid', password: randomBytes(24).toString('hex') };
+  for (const change of [{ name: ' ' }, { name: 'a'.repeat(101) }, { email: 'invalido' },
+    { email: `${'a'.repeat(140)}@example.invalid` }, { password: 'abc' },
+    { password: 'a'.repeat(73) }, { password: 'á'.repeat(37) }]) {
+    const response = await fetch(`${baseUrl}/users`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...account, ...change }),
+    });
+    assert.equal(response.status, 400, JSON.stringify(change));
+  }
+  assert.equal(users.length, 0);
 });
