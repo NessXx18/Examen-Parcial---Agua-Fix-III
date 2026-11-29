@@ -20,4 +20,8 @@ export class UsersService {
   findByEmail(email: string): Promise<User | null> {
     return this.usersRepository.findByEmail(email.toLowerCase());
   }
+
+  findById(id: number): Promise<User | null> {
+    return this.usersRepository.findById(id);
+  }
 }

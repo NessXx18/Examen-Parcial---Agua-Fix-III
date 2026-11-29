@@ -6,9 +6,10 @@ import { Report } from './entities/report.entity';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 import { ReportsRepository } from './repositories/reports.repository';
+import { TokensModule } from '../auth/tokens.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Report]), EmailModule, StorageModule],
+  imports: [TypeOrmModule.forFeature([Report]), EmailModule, StorageModule, TokensModule],
   controllers: [ReportsController],
   providers: [ReportsRepository, ReportsService],
 })

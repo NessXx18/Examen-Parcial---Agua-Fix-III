@@ -1,5 +1,6 @@
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
 require('reflect-metadata');
 
 // Configuración aislada: no lee .env ni utiliza credenciales reales.
@@ -7,6 +8,12 @@ require.cache[require.resolve('../dist/config/envs')] = {
   exports: { envs: {
     storage: { region: 'us-east-1', bucket: 'aguafix-test' },
     mail: { maintenanceEmail: 'crew@example.invalid' },
+  } },
+};
+require.cache[require.resolve('../dist/auth/auth.config')] = {
+  exports: { authConfig: {
+    secret: randomBytes(48).toString('base64url'), expiresIn: 900,
+    issuer: 'aguafix-api', audience: 'aguafix-front',
   } },
 };
 
@@ -22,15 +29,18 @@ const { AuthService } = require('../dist/auth/auth.service');
 const { UsersService } = require('../dist/users/users.service');
 const { UsersRepository } = require('../dist/users/repositories/users.repository');
 const { generateReportTemplate } = require('../dist/reports/templates/report.template');
+const { TokensModule } = require('../dist/auth/tokens.module');
+const { JwtService } = require('@nestjs/jwt');
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1kAAAAASUVORK5CYII=', 'base64');
 const dto = { address: 'Hidalgo 123', description: 'Fuga en banqueta', severity: 'high', reporterPhone: '4771234567' };
-let app, baseUrl, storage;
+let app, baseUrl, storage, jwt, accessToken;
 let reports = [], users = [], uploads = [], emails = [], events = [];
 let s3Failure = false;
 
 before(async () => {
   const module = await Test.createTestingModule({
+    imports: [TokensModule],
     controllers: [ReportsController, AuthController],
     providers: [ReportsService, StorageService, AuthService, UsersService,
       { provide: ReportsRepository, useValue: {
@@ -47,6 +57,7 @@ before(async () => {
       } },
       { provide: UsersRepository, useValue: {
         async findByEmail(email) { return users.find(user => user.email === email) || null; },
+        async findById(id) { return users.find(user => user.id === id) || null; },
         async create(data, password) {
           const user = { ...data, email: data.email.toLowerCase(), password, id: users.length + 1 };
           users.push(user);
@@ -55,6 +66,7 @@ before(async () => {
       } },
     ],
   }).compile();
+  jwt = module.get(JwtService);
   storage = module.get(StorageService);
   storage.client.send = async command => {
     if (s3Failure) throw new Error('S3 unavailable');
@@ -71,7 +83,15 @@ before(async () => {
 after(async () => { await app?.close(); });
 beforeEach(() => {
   reports = []; users = []; uploads = []; emails = []; events = []; s3Failure = false;
+  accessToken = jwt.sign({ sub: '42' });
 });
+
+function fetchWithSession(url, options = {}) {
+  return fetch(url, {
+    ...options,
+    headers: { ...options.headers, Authorization: `Bearer ${accessToken}` },
+  });
+}
 
 function form({ photo = png, type = 'image/png', field = 'photo', data = dto } = {}) {
   const body = new FormData();
@@ -81,7 +101,7 @@ function form({ photo = png, type = 'image/png', field = 'photo', data = dto } =
 }
 
 test('POST multipart sube a reports/, guarda URL y envía correo con imagen, en ese orden', async () => {
-  const response = await fetch(`${baseUrl}/reports`, { method: 'POST', body: form() });
+  const response = await fetchWithSession(`${baseUrl}/reports`, { method: 'POST', body: form() });
   assert.equal(response.status, 201);
   const result = await response.json();
   assert.match(result.photoUrl, /^https:\/\/aguafix-test\.s3\.us-east-1\.amazonaws\.com\/reports\/[\da-f-]+\.png$/);
@@ -98,7 +118,7 @@ test('POST multipart sube a reports/, guarda URL y envía correo con imagen, en 
 
 test('GET incluye photoUrl y repairPhotoUrl, también en los reportes anteriores', async () => {
   reports.push({ ...dto, id: 1, photoUrl: null, repairPhotoUrl: null });
-  await fetch(`${baseUrl}/reports`, { method: 'POST', body: form() });
+  await fetchWithSession(`${baseUrl}/reports`, { method: 'POST', body: form() });
   const response = await fetch(`${baseUrl}/reports`);
   assert.equal(response.status, 200);
   const body = await response.json();
@@ -109,14 +129,14 @@ test('GET incluye photoUrl y repairPhotoUrl, también en los reportes anteriores
 });
 
 test('POST sin photo responde 400 y no genera efectos externos', async () => {
-  const response = await fetch(`${baseUrl}/reports`, { method: 'POST', body: form({ photo: null }) });
+  const response = await fetchWithSession(`${baseUrl}/reports`, { method: 'POST', body: form({ photo: null }) });
   assert.equal(response.status, 400);
   assert.match((await response.json()).message, /photo/);
   assert.deepEqual(events, []);
 });
 
 test('POST JSON sin archivo sigue rechazando la foto faltante', async () => {
-  const response = await fetch(`${baseUrl}/reports`, {
+  const response = await fetchWithSession(`${baseUrl}/reports`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(dto),
   });
   assert.equal(response.status, 400);
@@ -130,14 +150,14 @@ test('rechaza foto vacía, contenido falso, MIME incorrecto y nombre de campo in
     { type: 'application/pdf' },
     { field: 'file' },
   ]) {
-    const response = await fetch(`${baseUrl}/reports`, { method: 'POST', body: form(options) });
+    const response = await fetchWithSession(`${baseUrl}/reports`, { method: 'POST', body: form(options) });
     assert.equal(response.status, 400);
   }
   assert.deepEqual(events, []);
 });
 
 test('rechaza fotos mayores a 5 MB antes de subirlas', async () => {
-  const response = await fetch(`${baseUrl}/reports`, {
+  const response = await fetchWithSession(`${baseUrl}/reports`, {
     method: 'POST', body: form({ photo: Buffer.alloc(5 * 1024 * 1024 + 1) }),
   });
   assert.equal(response.status, 413);
@@ -145,7 +165,7 @@ test('rechaza fotos mayores a 5 MB antes de subirlas', async () => {
 });
 
 test('campos inválidos no suben archivo ni crean reporte', async () => {
-  const response = await fetch(`${baseUrl}/reports`, {
+  const response = await fetchWithSession(`${baseUrl}/reports`, {
     method: 'POST', body: form({ data: { ...dto, severity: 'urgent' } }),
   });
   assert.equal(response.status, 400);
@@ -154,7 +174,7 @@ test('campos inválidos no suben archivo ni crean reporte', async () => {
 
 test('un fallo de S3 devuelve 502 sin guardar ni enviar correo', async () => {
   s3Failure = true;
-  const response = await fetch(`${baseUrl}/reports`, { method: 'POST', body: form() });
+  const response = await fetchWithSession(`${baseUrl}/reports`, { method: 'POST', body: form() });
   assert.equal(response.status, 502);
   assert.deepEqual(events, []);
   assert.equal(reports.length, 0);
@@ -181,9 +201,45 @@ test('registro y login del primer parcial conservan hash y no exponen contraseñ
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: account.email, password }),
   });
   assert.equal(response.status, 201);
-  assert.equal((await response.json()).password, undefined);
+  const session = await response.json();
+  assert.equal(session.password, undefined);
+  assert.equal(session.id, users[0].id);
+  assert.equal(session.tokenType, 'Bearer');
+  assert.equal(session.expiresIn, 900);
+  const claims = jwt.verify(session.accessToken);
+  assert.equal(claims.sub, String(users[0].id));
+  assert.equal(claims.exp - claims.iat, 900);
+  assert.equal(claims.password, undefined);
+  const me = await fetch(`${baseUrl}/auth/me`, {
+    headers: { Authorization: `Bearer ${session.accessToken}` },
+  });
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).email, account.email);
   response = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: account.email, password: require('node:crypto').randomUUID() }),
   });
-  assert.equal(response.status, 400);
+  assert.equal(response.status, 401);
+});
+
+test('POST /reports sin sesion o con JWT invalido responde 401 antes de generar efectos', async () => {
+  const altered = jwt.sign({ sub: '42' }, { secret: randomBytes(48).toString('base64url') });
+  const expired = jwt.sign({ sub: '42' }, { expiresIn: -1 });
+  const wrongAudience = jwt.sign({ sub: '42' }, { audience: 'otro-front' });
+  const wrongIssuer = jwt.sign({ sub: '42' }, { issuer: 'otra-api' });
+  const wrongAlgorithm = jwt.sign({ sub: '42' }, { algorithm: 'HS384' });
+  const invalidSubject = jwt.sign({ sub: 'no-es-un-id' });
+  for (const authorization of [undefined, 'Basic abc', 'Bearer invalid',
+    `Bearer ${altered}`, `Bearer ${expired}`, `Bearer ${wrongAudience}`,
+    `Bearer ${wrongIssuer}`, `Bearer ${wrongAlgorithm}`, `Bearer ${invalidSubject}`]) {
+    const response = await fetch(`${baseUrl}/reports`, {
+      method: 'POST', headers: authorization ? { Authorization: authorization } : {}, body: form(),
+    });
+    assert.equal(response.status, 401);
+  }
+  assert.deepEqual(events, []);
+});
+
+test('una cuenta inexistente no puede recuperar perfil con un token anterior', async () => {
+  const response = await fetchWithSession(`${baseUrl}/auth/me`);
+  assert.equal(response.status, 401);
 });
