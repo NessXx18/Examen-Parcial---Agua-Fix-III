@@ -2,6 +2,7 @@ import 'dotenv/config';
 import * as env from 'env-var';
 
 export const envs = {
+  appVersion: env.get('APP_VERSION').default('3.0.0').asString(),
   port: env.get('PORT').default('3000').asPortNumber(),
   corsOrigin: env.get('CORS_ORIGIN').default('').asString(),
   storage: {
