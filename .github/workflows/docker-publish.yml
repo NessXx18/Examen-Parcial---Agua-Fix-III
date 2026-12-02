@@ -11,10 +11,13 @@ permissions:
 concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v7
@@ -35,11 +38,36 @@ jobs:
           username: ${{ secrets.DOCKER_USER }}
           password: ${{ secrets.DOCKER_PASSWORD }}
       - name: Construir y publicar imagen
+        id: image
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
           push: true
-          tags: ${{ secrets.DOCKER_USER }}/aguafix-api:latest
+          platforms: ${{ vars.IMAGE_PLATFORM || 'linux/amd64' }}
+          tags: |
+            ${{ secrets.DOCKER_USER }}/aguafix-api:latest
+            ${{ secrets.DOCKER_USER }}/aguafix-api:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    needs: publish
+    if: github.ref == 'refs/heads/main' && vars.ENABLE_EC2_DEPLOY == 'true'
+    runs-on: ${{ fromJSON(vars.DEPLOY_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v7
+      - name: Desplegar digest publicado
+        env:
+          DOCKER_USER: ${{ secrets.DOCKER_USER }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          DEPLOY_SHA: ${{ github.sha }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_SSH_USER: ${{ vars.EC2_SSH_USER }}
+          EC2_KNOWN_HOSTS: ${{ vars.EC2_KNOWN_HOSTS }}
+          DEPLOY_RUNNER_LABELS: ${{ vars.DEPLOY_RUNNER_LABELS }}
+        run: bash scripts/deploy-ssh.sh
