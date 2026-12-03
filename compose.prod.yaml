@@ -1,0 +1,69 @@
+# Production deployment on EC2. Run this independently from compose.yaml.
+# Put the deployment environment in an untracked .env beside this file.
+name: aguafix-production
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:?Set DB_USERNAME in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  api:
+    image: ${AGUAFIX_IMAGE:-${DOCKER_USER:?Set DOCKER_USER or AGUAFIX_IMAGE in .env}/aguafix-api:latest}
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      APP_VERSION: ${APP_VERSION:-3.0.0}
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:-900}
+      CORS_ORIGIN:
+      ADMIN_USER_IDS:
+      AWS_REGION: ${AWS_REGION:?Set AWS_REGION in .env}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:?Set AWS_S3_BUCKET in .env}
+      AWS_ACCESS_KEY_ID:
+      AWS_SECRET_ACCESS_KEY:
+      AWS_SESSION_TOKEN:
+      MAIL_HOST: ${MAIL_HOST:?Set MAIL_HOST in .env}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_SECURE: ${MAIL_SECURE:-false}
+      MAIL_USER: ${MAIL_USER:?Set MAIL_USER in .env}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD in .env}
+      MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM in .env}
+      MAINTENANCE_EMAIL: ${MAINTENANCE_EMAIL:?Set MAINTENANCE_EMAIL in .env}
+    ports:
+      - "127.0.0.1:${AGUAFIX_HOST_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sh", "-c", "npm run migration:run:prod && exec node dist/main"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/', { signal: AbortSignal.timeout(3000) })
+          .then((response) => { if (response.status !== 200) process.exit(1); })
+          .catch(() => process.exit(1));
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+
+volumes:
+  postgres_data:
