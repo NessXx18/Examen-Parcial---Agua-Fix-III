@@ -16,7 +16,7 @@ test('GET / publica estado y version sin mostrar configuracion privada', async (
     const response = await fetch(await app.getUrl());
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
-      service: 'AguaFix API', status: 'ok', version: '3.0.0-test',
+      service: 'AguaFix API', status: 'ok', version: '3.0.0-test', message: 'AguaFix III en produccion',
     });
   } finally {
     await app.close();

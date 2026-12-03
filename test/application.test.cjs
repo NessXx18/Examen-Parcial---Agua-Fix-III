@@ -138,7 +138,7 @@ test('Helmet protege respuestas y el endpoint raiz funciona con los modulos real
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(response.headers.get('x-powered-by'), null);
-  assert.deepEqual(await response.json(), { service: 'AguaFix API', status: 'ok', version: '3.0.0-integration' });
+  assert.deepEqual(await response.json(), { service: 'AguaFix API', status: 'ok', version: '3.0.0-integration', message: 'AguaFix III en produccion' });
 });
 
 test('el limite de intentos de login se aplica en la aplicacion real', async () => {

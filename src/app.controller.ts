@@ -5,6 +5,6 @@ import { envs } from './config/envs';
 export class AppController {
   @Get()
   status() {
-    return { service: 'AguaFix API', status: 'ok', version: envs.appVersion };
+    return { service: 'AguaFix API', status: 'ok', version: envs.appVersion, message: 'AguaFix III en produccion' };
   }
 }

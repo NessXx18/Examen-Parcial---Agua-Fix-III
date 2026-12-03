@@ -18,7 +18,7 @@ async function main() {
     const endpoint = () => `http://${compose('port','api','3000').trim()}`;
     const root = await fetch(`${endpoint()}/`);
     assert.equal(root.status, 200);
-    assert.deepEqual(await root.json(), { service: 'AguaFix API', status: 'ok', version: env.APP_VERSION });
+    assert.deepEqual(await root.json(), { service: 'AguaFix API', status: 'ok', version: env.APP_VERSION, message: 'AguaFix III en produccion' });
     const db = JSON.parse(docker('inspect', compose('ps','-q','db').trim()))[0];
     assert.equal(Object.keys(db.HostConfig.PortBindings || {}).length, 0, 'DB no publica puertos');
     const migrations = compose('exec','-T','db','psql','-U','check','-d','check','-Atc','SELECT count(*) FROM migrations').trim();
