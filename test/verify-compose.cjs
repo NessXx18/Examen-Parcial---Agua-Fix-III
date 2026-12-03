@@ -33,9 +33,20 @@ async function main() {
     const session = await login.json();
     assert.equal(session.id, user.id);
     assert.ok(session.accessToken);
+    // Simulate a new release and recovery without dropping the database volume.
+    const previousVersion = env.APP_VERSION;
+    env.APP_VERSION = 'deployment-sha-check';
+    compose('up','-d','--no-deps','--force-recreate','--wait','--wait-timeout','180','api');
+    assert.equal((await (await fetch(`${endpoint()}/`)).json()).version, env.APP_VERSION);
+    env.APP_VERSION = previousVersion;
+    compose('up','-d','--no-deps','--force-recreate','--wait','--wait-timeout','180','api');
+    assert.equal((await (await fetch(`${endpoint()}/`)).json()).version, previousVersion);
+    const recovered = await fetch(`${endpoint()}/auth/login`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(account) });
+    assert.equal(recovered.status, 201);
+    assert.equal((await recovered.json()).id, user.id);
     const after = JSON.parse(docker('inspect', compose('ps','-q','db').trim()))[0];
     assert.equal(after.Mounts[0].Name, db.Mounts[0].Name);
-    console.log('OK: GET /, dos migraciones, DB sin puertos, registro y login tras recrear API, mismo volumen.');
+    console.log('OK: GET /, dos migraciones, DB sin puertos, login tras recrear API y recuperar version previa, mismo volumen.');
   } finally {
     // Solo elimina el proyecto aleatorio creado por esta prueba.
     compose('down','--volumes','--remove-orphans');
